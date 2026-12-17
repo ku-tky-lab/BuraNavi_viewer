@@ -101,12 +101,16 @@ export class ReplayController {
       zoom: 12,
     });
     this.map.addControl(new maplibregl.NavigationControl(), "bottom-right");
-    this.map.on("load", () => {
+    const markMapReady = () => {
+      if (this.mapReady) return;
       this.mapReady = true;
       if (this.gpxData) {
         this._renderRouteOnMap();
+        this.seekTo(this.currentIndex, false);
       }
-    });
+    };
+    this.map.on("style.load", markMapReady);
+    this.map.on("load", markMapReady);
   }
 
   _bindEvents() {
@@ -164,6 +168,9 @@ export class ReplayController {
     this.elEleBadge.textContent =
       gpxData.elevationSource === "gsi_dem" ? "標高: 国土地理院 DEM" : "標高: GPX生データ";
 
+    if (!this.mapReady && this.map && this.map.isStyleLoaded()) {
+      this.mapReady = true;
+    }
     if (this.mapReady) {
       this._renderRouteOnMap();
     }
@@ -280,7 +287,15 @@ export class ReplayController {
     const { gainM } = computeElevationGainLoss(elesSoFar);
     this.elHudStairs.textContent = `${Math.round(gainM / STAIR_STEP_HEIGHT_M)} 段`;
 
+    if (this.map && !this.mapReady && this.map.isStyleLoaded()) {
+      this.mapReady = true;
+      this._renderRouteOnMap();
+    }
+
     if (this.map && this.mapReady) {
+      if (!this.map.getSource("route-progress")) {
+        this._renderRouteOnMap();
+      }
       if (this.currentMarker) {
         this.currentMarker.setLngLat([pt.lon, pt.lat]);
       }
@@ -297,8 +312,9 @@ export class ReplayController {
         });
       }
       if (panMap) {
-        this.map.easeTo({ center: [pt.lon, pt.lat], duration: 180 });
+        this.map.easeTo({ center: [pt.lon, pt.lat], duration: 90 });
       }
+      this.map.triggerRepaint();
     }
 
     this.redrawChart();
@@ -363,6 +379,8 @@ export class ReplayController {
         return;
       }
 
+      // 走行再開時は写真カードを自動で閉じて地図・経路アニメーションを見やすくする
+      this.elPhotoCard.classList.add("hidden");
       this.seekTo(nextIdx, true);
 
       if (nextIdx >= this.gpxData.points.length - 1) {

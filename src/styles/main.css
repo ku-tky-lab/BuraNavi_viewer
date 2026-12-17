@@ -642,6 +642,15 @@ body {
   text-align: center;
 }
 
+@media (max-width: 900px) {
+  .photo-card {
+    width: min(320px, calc(100% - 24px));
+  }
+  .photo-card img {
+    max-height: 190px;
+  }
+}
+
 @media (max-width: 720px) {
   .brand-sub {
     display: none;
@@ -653,5 +662,11 @@ body {
   .nav-btn {
     padding: 5px 10px;
     font-size: 0.78rem;
+  }
+  .photo-card {
+    width: min(260px, calc(100% - 24px));
+  }
+  .photo-card img {
+    max-height: 150px;
   }
 }
