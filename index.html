@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BuraNavi Viewer v0.5.0 — ルート再生＆全行程解析</title>
+  <link
+    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+    rel="stylesheet"
+  />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <link rel="stylesheet" href="./src/styles/main.css" />
+</head>
+<body>
+  <!-- トップヘッダー -->
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-logo">🧭</span>
+      <div>
+        <div class="brand-title">BuraNavi Viewer <span class="badge">v0.5.0</span></div>
+        <div id="route-title" class="brand-sub">GPXファイルを読み込んでください</div>
+      </div>
+    </div>
+
+    <nav class="page-nav" aria-label="ページ切替">
+      <button id="nav-replay" class="nav-btn active" data-page="replay">🗺️ ルート再生</button>
+      <button id="nav-analytics" class="nav-btn" data-page="analytics">📊 全行程解析</button>
+    </nav>
+
+    <div class="header-actions">
+      <button id="btn-help" class="btn btn-ghost" title="使い方ガイドを表示">❓ 使い方</button>
+      <label class="btn btn-primary file-label">
+        📂 GPXを開く
+        <input id="gpx-file-input" type="file" accept=".gpx,application/gpx+xml,text/xml" hidden />
+      </label>
+      <button id="theme-toggle" class="btn btn-ghost" title="ダーク/ライトテーマ切替">🌓</button>
+    </div>
+  </header>
+
+  <!-- 初期ドロップオーバーレイ（GPX未読込時） -->
+  <div id="drop-overlay" class="drop-overlay">
+    <div class="drop-card">
+      <div class="drop-icon">📍</div>
+      <h1>写真内包 GPX ビューアー</h1>
+      <p>
+        ブラナビで書き出した <code>_viewer.gpx</code>（または通常の <code>.gpx</code>）を<br />
+        ここにドラッグ＆ドロップするか、ファイルを選択してください。
+      </p>
+      <label class="btn btn-primary btn-lg file-label">
+        📂 GPXファイルを選択
+        <input id="gpx-file-input-hero" type="file" accept=".gpx,application/gpx+xml,text/xml" hidden />
+      </label>
+      <div id="error-banner" class="error-banner hidden"></div>
+    </div>
+  </div>
+
+  <!-- ページ1: ルート再生ページ（Replay View） -->
+  <main id="page-replay" class="page-section active">
+    <div class="replay-layout">
+      <div class="map-stage">
+        <div id="map" class="map-canvas"></div>
+
+        <!-- 地図スタイル切替 -->
+        <div class="map-toolbar">
+          <select id="basemap-select" class="select-input" aria-label="地図タイル切替">
+            <option value="gsi_std">国土地理院 標準地図</option>
+            <option value="gsi_pale">国土地理院 淡色地図</option>
+            <option value="gsi_photo">国土地理院 航空写真</option>
+            <option value="osm">OpenStreetMap</option>
+          </select>
+        </div>
+
+        <!-- コンパクトサマリー（地図左上） -->
+        <div id="replay-hud" class="replay-hud hidden">
+          <div class="hud-item"><span>距離</span><strong id="hud-dist">0.00 km</strong></div>
+          <div class="hud-item"><span>標高</span><strong id="hud-ele">-- m</strong></div>
+          <div class="hud-item"><span>経過</span><strong id="hud-time">00:00</strong></div>
+          <div class="hud-item"><span>階段</span><strong id="hud-stairs">0 段</strong></div>
+        </div>
+
+        <!-- 自動表示写真オーバーレイ（地図右上） -->
+        <aside id="photo-card" class="photo-card hidden">
+          <div class="photo-card-head">
+            <span id="photo-card-caption" class="photo-caption">写真</span>
+            <button id="photo-card-close" class="icon-btn" title="閉じる">✕</button>
+          </div>
+          <img id="photo-card-img" alt="ルート写真" />
+          <div id="photo-card-meta" class="photo-meta"></div>
+        </aside>
+      </div>
+
+      <!-- 下部パネル：再生コントロール＋連動標高プロファイル -->
+      <section class="bottom-dock">
+        <div class="playback-bar">
+          <button id="btn-play" class="btn btn-primary">▶ 再生</button>
+          <button id="btn-reset" class="btn btn-ghost" title="先頭へ戻る">⏮</button>
+          <select id="speed-select" class="select-input" aria-label="再生速度">
+            <option value="1">1x</option>
+            <option value="2">2x</option>
+            <option value="5" selected>5x</option>
+            <option value="10">10x</option>
+            <option value="20">20x</option>
+          </select>
+          <label class="toggle-inline">
+            <input id="auto-pause-photo" type="checkbox" />
+            写真で一時停止
+          </label>
+          <label class="toggle-inline" title="写真表示時に自動で立ち止まる秒数">
+            写真停止
+            <select id="photo-dwell-select" class="select-input">
+              <option value="0">0秒</option>
+              <option value="1">1秒</option>
+              <option value="2">2秒</option>
+              <option value="3" selected>3秒</option>
+              <option value="5">5秒</option>
+              <option value="8">8秒</option>
+            </select>
+          </label>
+          <input id="seek-slider" type="range" min="0" max="100" value="0" class="seek-slider" />
+          <span id="seek-label" class="seek-label">0 / 0</span>
+        </div>
+
+        <div class="elevation-dock">
+          <div class="elevation-dock-head">
+            <span>⛰️ 連動標高プロファイル（クリックでシーク）</span>
+            <span id="ele-source-badge" class="muted-text"></span>
+          </div>
+          <canvas id="replay-ele-canvas" class="ele-canvas"></canvas>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ページ2: 全行程解析ページ（Analytics View） -->
+  <main id="page-analytics" class="page-section">
+    <div class="analytics-container">
+      <div class="analytics-header">
+        <div>
+          <h2 id="analytics-title">全行程解析レポート</h2>
+          <p id="analytics-period" class="muted-text"></p>
+        </div>
+        <div class="weight-control">
+          <label for="weight-input">体重 (kcal算出用):</label>
+          <input id="weight-input" type="number" min="25" max="180" step="1" value="60" />
+          <span>kg</span>
+        </div>
+      </div>
+
+      <!-- サマリーカード群 -->
+      <div id="analytics-kpi-grid" class="kpi-grid"></div>
+
+      <!-- 詳細標高グラフ -->
+      <section class="panel-card">
+        <h3>⛰️ 全行程 標高断面プロファイル</h3>
+        <canvas id="analytics-ele-canvas" class="ele-canvas ele-canvas-lg"></canvas>
+      </section>
+
+      <!-- 1kmラップテーブル -->
+      <section class="panel-card">
+        <h3>⏱️ 1km ラップ分析</h3>
+        <div class="table-wrap">
+          <table class="lap-table">
+            <thead>
+              <tr>
+                <th>ラップ</th>
+                <th>距離</th>
+                <th>所要時間</th>
+                <th>ペース (/km)</th>
+                <th>獲得標高</th>
+                <th>下降標高</th>
+                <th>平均 METs</th>
+              </tr>
+            </thead>
+            <tbody id="lap-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 全行程写真ギャラリー -->
+      <section class="panel-card">
+        <h3>📷 全行程 撮影写真タイムライン（<span id="gallery-count">0</span>枚）</h3>
+        <div id="photo-gallery" class="photo-gallery"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- 写真拡大モーダル -->
+  <div id="photo-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modal-backdrop"></div>
+    <div class="modal-content">
+      <button id="modal-close" class="modal-close">✕</button>
+      <img id="modal-img" alt="拡大写真" />
+      <div id="modal-caption" class="modal-caption"></div>
+    </div>
+  </div>
+
+  <!-- 起動時 使い方ガイドモーダル -->
+  <div id="help-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+    <div class="modal-backdrop" id="help-backdrop"></div>
+    <div class="modal-content help-modal-content">
+      <button id="help-close" class="modal-close" title="閉じる">✕</button>
+      <h2 id="help-modal-title" class="help-title">🧭 BuraNavi Viewer の使い方</h2>
+      <ol class="help-steps">
+        <li>
+          <strong>GPXファイルを読み込む</strong><br />
+          送られてきたファイル：<code>XXXXXX _viewer.gpx</code>（または通常の <code>.gpx</code>）を画面へドラッグ＆ドロップするか、「📂 GPXを開く」から選択します。
+        </li>
+        <li>
+          <strong>ルートを自動再生する（🗺️ ルート再生）</strong><br />
+          下部の「▶ 再生」を押すとルートをトレースしながら進み、写真地点で写真を大きく自動表示します（デフォルト3秒停止後に自動再開・秒数変更可）。
+        </li>
+        <li>
+          <strong>標高グラフ＆地図切替</strong><br />
+          画面下の標高グラフをクリックするとその地点へジャンプします。右上のメニューから国土地理院（標準・淡色・航空写真）やOSMへ切り替えられます。
+        </li>
+        <li>
+          <strong>全行程を解析する（📊 全行程解析）</strong><br />
+          上部ナビの「📊 全行程解析」へ切り替えると、高低差・階段昇降段数・METs運動量・消費カロリー・1kmラップ・写真一覧をまとめて確認できます。
+        </li>
+      </ol>
+      <div class="help-footer">
+        <button id="help-start-btn" class="btn btn-primary btn-lg">はじめる</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
