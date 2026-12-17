@@ -83,6 +83,7 @@ export class ReplayController {
     this.elHudStairs = document.getElementById("hud-stairs");
 
     this.elPhotoCard = document.getElementById("photo-card");
+    this.elPhotoCardHead = this.elPhotoCard?.querySelector(".photo-card-head") || null;
     this.elPhotoCaption = document.getElementById("photo-card-caption");
     this.elPhotoImg = document.getElementById("photo-card-img");
     this.elPhotoMeta = document.getElementById("photo-card-meta");
@@ -90,6 +91,7 @@ export class ReplayController {
 
     this._initMap();
     this._bindEvents();
+    this._initPhotoCardDrag();
   }
 
   _initMap() {
@@ -152,7 +154,80 @@ export class ReplayController {
       this._syncShownPhotosBefore(targetIdx);
       this.seekTo(targetIdx, true);
     });
-    window.addEventListener("resize", () => this.redrawChart());
+    window.addEventListener("resize", () => {
+      this.redrawChart();
+      this._clampPhotoCardPosition();
+    });
+  }
+
+  _initPhotoCardDrag() {
+    if (!this.elPhotoCard || !this.elPhotoCardHead) return;
+    this.elPhotoCardHead.title = "ドラッグで表示位置を移動";
+
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let originLeft = 0;
+    let originTop = 0;
+
+    this.elPhotoCardHead.addEventListener("pointerdown", (e) => {
+      if (e.target instanceof Element && e.target.closest("button")) return;
+      const stage = this.elPhotoCard.parentElement;
+      if (!stage) return;
+
+      const stageRect = stage.getBoundingClientRect();
+      const cardRect = this.elPhotoCard.getBoundingClientRect();
+      originLeft = cardRect.left - stageRect.left;
+      originTop = cardRect.top - stageRect.top;
+      startX = e.clientX;
+      startY = e.clientY;
+      dragging = true;
+
+      this.elPhotoCard.style.left = `${originLeft}px`;
+      this.elPhotoCard.style.top = `${originTop}px`;
+      this.elPhotoCard.style.right = "auto";
+      this.elPhotoCard.classList.add("dragging");
+      this.elPhotoCardHead.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+
+    this.elPhotoCardHead.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const stage = this.elPhotoCard.parentElement;
+      if (!stage) return;
+
+      const maxLeft = Math.max(0, stage.clientWidth - this.elPhotoCard.offsetWidth);
+      const maxTop = Math.max(0, stage.clientHeight - this.elPhotoCard.offsetHeight);
+      const nextLeft = Math.max(0, Math.min(maxLeft, originLeft + (e.clientX - startX)));
+      const nextTop = Math.max(0, Math.min(maxTop, originTop + (e.clientY - startY)));
+
+      this.elPhotoCard.style.left = `${nextLeft}px`;
+      this.elPhotoCard.style.top = `${nextTop}px`;
+    });
+
+    const endDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      this.elPhotoCard.classList.remove("dragging");
+      if (this.elPhotoCardHead.hasPointerCapture(e.pointerId)) {
+        this.elPhotoCardHead.releasePointerCapture(e.pointerId);
+      }
+    };
+
+    this.elPhotoCardHead.addEventListener("pointerup", endDrag);
+    this.elPhotoCardHead.addEventListener("pointercancel", endDrag);
+  }
+
+  _clampPhotoCardPosition() {
+    if (!this.elPhotoCard || this.elPhotoCard.style.right !== "auto") return;
+    const stage = this.elPhotoCard.parentElement;
+    if (!stage) return;
+    const curLeft = Number.parseFloat(this.elPhotoCard.style.left) || 0;
+    const curTop = Number.parseFloat(this.elPhotoCard.style.top) || 0;
+    const maxLeft = Math.max(0, stage.clientWidth - this.elPhotoCard.offsetWidth);
+    const maxTop = Math.max(0, stage.clientHeight - this.elPhotoCard.offsetHeight);
+    this.elPhotoCard.style.left = `${Math.max(0, Math.min(maxLeft, curLeft))}px`;
+    this.elPhotoCard.style.top = `${Math.max(0, Math.min(maxTop, curTop))}px`;
   }
 
   loadData(gpxData) {

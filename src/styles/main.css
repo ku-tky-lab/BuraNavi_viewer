@@ -291,6 +291,17 @@ body {
   padding: 8px 10px;
   font-size: 0.82rem;
   font-weight: 600;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.photo-card.dragging .photo-card-head {
+  cursor: grabbing;
+}
+
+.photo-card.dragging {
+  opacity: 0.92;
 }
 
 .icon-btn {
