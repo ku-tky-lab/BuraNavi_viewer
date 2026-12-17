@@ -87,11 +87,16 @@ export class ReplayController {
     this.elPhotoCaption = document.getElementById("photo-card-caption");
     this.elPhotoImg = document.getElementById("photo-card-img");
     this.elPhotoMeta = document.getElementById("photo-card-meta");
+    this.elPhotoShrink = document.getElementById("photo-card-shrink");
+    this.elPhotoGrow = document.getElementById("photo-card-grow");
     this.elPhotoClose = document.getElementById("photo-card-close");
+    this.photoScaleSteps = [0.6, 0.8, 1.0, 1.25, 1.5];
+    this.photoScaleIndex = this._loadPhotoScaleIndex();
 
     this._initMap();
     this._bindEvents();
     this._initPhotoCardDrag();
+    this._applyPhotoCardSize();
   }
 
   _initMap() {
@@ -140,6 +145,18 @@ export class ReplayController {
     this.elPhotoClose.addEventListener("click", () => {
       this.elPhotoCard.classList.add("hidden");
     });
+    if (this.elPhotoShrink) {
+      this.elPhotoShrink.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._stepPhotoCardSize(-1);
+      });
+    }
+    if (this.elPhotoGrow) {
+      this.elPhotoGrow.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._stepPhotoCardSize(1);
+      });
+    }
     this.elPhotoImg.addEventListener("click", () => {
       if (this.elPhotoImg.src) {
         this.onOpenPhotoModal(this.elPhotoImg.src, this.elPhotoCaption.textContent || "");
@@ -156,8 +173,46 @@ export class ReplayController {
     });
     window.addEventListener("resize", () => {
       this.redrawChart();
+      this._applyPhotoCardSize();
       this._clampPhotoCardPosition();
     });
+  }
+
+  _loadPhotoScaleIndex() {
+    try {
+      const saved = Number.parseInt(window.localStorage.getItem("buranavi_photo_scale_idx") || "", 10);
+      if (Number.isInteger(saved) && saved >= 0 && saved < this.photoScaleSteps.length) {
+        return saved;
+      }
+    } catch {
+      // localStorage 無効環境は無視
+    }
+    return 2; // デフォルト 1.0x
+  }
+
+  _stepPhotoCardSize(delta) {
+    const next = Math.max(0, Math.min(this.photoScaleSteps.length - 1, this.photoScaleIndex + delta));
+    if (next === this.photoScaleIndex) return;
+    this.photoScaleIndex = next;
+    try {
+      window.localStorage.setItem("buranavi_photo_scale_idx", String(next));
+    } catch {
+      // 無視
+    }
+    this._applyPhotoCardSize();
+    this._clampPhotoCardPosition();
+  }
+
+  _applyPhotoCardSize() {
+    if (!this.elPhotoCard || !this.elPhotoImg) return;
+    const scale = this.photoScaleSteps[this.photoScaleIndex] ?? 1.0;
+    const vw = window.innerWidth;
+    const baseW = vw <= 720 ? 260 : vw <= 900 ? 320 : 510;
+    const baseH = vw <= 720 ? 150 : vw <= 900 ? 190 : 330;
+    const w = Math.round(baseW * scale);
+    const h = Math.round(baseH * scale);
+    this.elPhotoCard.style.width = `min(${w}px, calc(100% - 24px))`;
+    this.elPhotoImg.style.maxHeight = `${h}px`;
   }
 
   _initPhotoCardDrag() {
