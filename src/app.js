@@ -8,8 +8,13 @@ import { createFileReloadResetPlan, OPENING_VIDEO_PATH } from "./core/viewerStat
 import { AnalyticsController } from "./ui/analyticsView.js";
 import { ReplayController } from "./ui/replayView.js";
 
+const OPENING_FADEOUT_LEAD_SEC = 0.45;
+const OPENING_FADEOUT_MS = 1100;
+
 let currentGpxData = null;
+let openingClosing = false;
 let openingFinished = false;
+let openingFadeTimerId = null;
 
 const elOpeningOverlay = document.getElementById("opening-overlay");
 const elOpeningVideo = document.getElementById("opening-video");
@@ -21,10 +26,25 @@ const elModal = document.getElementById("photo-modal");
 const elModalImg = document.getElementById("modal-img");
 const elModalCaption = document.getElementById("modal-caption");
 
-function finishOpening({ showDropOverlay = true } = {}) {
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+}
+
+function revealOpeningVideo() {
+  if (openingClosing || openingFinished || !elOpeningVideo) return;
+  elOpeningVideo.classList.add("is-ready");
+}
+
+function finalizeOpening({ showDropOverlay = true } = {}) {
   if (openingFinished) return;
   openingFinished = true;
+  openingClosing = false;
+  if (openingFadeTimerId !== null) {
+    window.clearTimeout(openingFadeTimerId);
+    openingFadeTimerId = null;
+  }
   if (elOpeningVideo) {
+    elOpeningVideo.classList.remove("is-ready");
     try {
       elOpeningVideo.pause();
       elOpeningVideo.removeAttribute("src");
@@ -33,10 +53,33 @@ function finishOpening({ showDropOverlay = true } = {}) {
       // 未対応環境・テスト環境のメディアリセット失敗は無視
     }
   }
+  elOpeningOverlay?.classList.remove("is-fading-out");
   elOpeningOverlay?.classList.add("hidden");
+  elDropOverlay?.classList.remove("is-revealing");
   if (showDropOverlay && !currentGpxData) {
     elDropOverlay?.classList.remove("hidden");
   }
+}
+
+function finishOpening({ showDropOverlay = true, animate = false } = {}) {
+  if (openingFinished) return;
+  const canAnimate =
+    animate &&
+    !prefersReducedMotion() &&
+    Boolean(elOpeningOverlay) &&
+    Boolean(elOpeningVideo?.classList.contains("is-ready"));
+  if (!canAnimate) {
+    finalizeOpening({ showDropOverlay });
+    return;
+  }
+  if (openingClosing) return;
+  openingClosing = true;
+  if (showDropOverlay && !currentGpxData) {
+    elDropOverlay?.classList.remove("hidden");
+    elDropOverlay?.classList.add("is-revealing");
+  }
+  elOpeningOverlay.classList.add("is-fading-out");
+  openingFadeTimerId = window.setTimeout(() => finalizeOpening({ showDropOverlay }), OPENING_FADEOUT_MS);
 }
 
 function startOpeningVideo() {
@@ -44,8 +87,46 @@ function startOpeningVideo() {
     finishOpening();
     return;
   }
+  // 実フレームが描画可能になるまで動画要素を不可視のまま待機させる
+  if (typeof elOpeningVideo.requestVideoFrameCallback === "function") {
+    elOpeningVideo.requestVideoFrameCallback(() => revealOpeningVideo());
+    const onTimeUpdateFallback = () => {
+      if (elOpeningVideo.currentTime > 0 && elOpeningVideo.videoWidth > 0) {
+        revealOpeningVideo();
+        elOpeningVideo.removeEventListener("timeupdate", onTimeUpdateFallback);
+      }
+    };
+    elOpeningVideo.addEventListener("timeupdate", onTimeUpdateFallback);
+  } else {
+    const onFrameReady = () => {
+      if (elOpeningVideo.readyState >= 2 && elOpeningVideo.videoWidth > 0) {
+        revealOpeningVideo();
+        elOpeningVideo.removeEventListener("playing", onFrameReady);
+        elOpeningVideo.removeEventListener("loadeddata", onFrameReady);
+      }
+    };
+    elOpeningVideo.addEventListener("playing", onFrameReady);
+    elOpeningVideo.addEventListener("loadeddata", onFrameReady);
+  }
+  // 自然終了の少し手前からクロスディゾルブを開始して溶けるように遷移する
+  const onTimeUpdateFadeLead = () => {
+    if (openingClosing || openingFinished) {
+      elOpeningVideo.removeEventListener("timeupdate", onTimeUpdateFadeLead);
+      return;
+    }
+    const duration = elOpeningVideo.duration;
+    if (
+      Number.isFinite(duration) &&
+      duration >= 1.5 &&
+      elOpeningVideo.currentTime >= duration - OPENING_FADEOUT_LEAD_SEC
+    ) {
+      elOpeningVideo.removeEventListener("timeupdate", onTimeUpdateFadeLead);
+      finishOpening({ showDropOverlay: true, animate: true });
+    }
+  };
+  elOpeningVideo.addEventListener("timeupdate", onTimeUpdateFadeLead);
   // 404 レースコンディション防止のため、イベントリスナー登録後に src を代入する
-  elOpeningVideo.addEventListener("ended", () => finishOpening(), { once: true });
+  elOpeningVideo.addEventListener("ended", () => finishOpening({ showDropOverlay: true, animate: true }), { once: true });
   elOpeningVideo.addEventListener("error", () => finishOpening(), { once: true });
   elOpeningVideo.src = OPENING_VIDEO_PATH;
   elOpeningVideo.load();
@@ -56,6 +137,7 @@ function startOpeningVideo() {
 }
 
 elOpeningSkipBtn?.addEventListener("click", () => finishOpening());
+startOpeningVideo();
 
 function openPhotoModal(url, caption) {
   if (!elModal || !elModalImg || !elModalCaption) return;
@@ -225,5 +307,3 @@ window.addEventListener("drop", (e) => {
   if (!openingFinished) finishOpening({ showDropOverlay: false });
   handleGpxFile(file);
 });
-
-startOpeningVideo();

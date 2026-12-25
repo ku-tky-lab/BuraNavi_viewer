@@ -287,6 +287,13 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  opacity: 1;
+  transition: opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.15s;
+}
+
+.opening-overlay.is-fading-out {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .opening-stage {
@@ -300,16 +307,47 @@ body {
 }
 
 .opening-video {
-  width: min(55vw, 880px);
+  width: min(55vw, 880px, calc(min(60vh, 500px) * 16 / 9));
   height: auto;
+  aspect-ratio: 16 / 9;
   max-width: min(55vw, 880px);
   max-height: min(60vh, 500px);
   object-fit: contain;
-  background: #020617;
+  background: transparent;
+  border: none;
   border-radius: 16px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
   display: block;
+  opacity: 0;
+  visibility: hidden;
+  transform: scale(1) translateY(0);
+  filter: blur(0px) brightness(1);
+  transition:
+    opacity 0.16s ease,
+    transform 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.85s ease-out;
+}
+
+.opening-video.is-ready {
+  opacity: 1;
+  visibility: visible;
+}
+
+.opening-overlay.is-fading-out .opening-video.is-ready {
+  opacity: 0;
+  transform: scale(1.06) translateY(-8px);
+  filter: blur(18px) brightness(1.35);
+  transition:
+    opacity 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.85s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.85s ease-out;
+  will-change: opacity, transform, filter;
+}
+
+.opening-overlay.is-fading-out .opening-skip-btn {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
 }
 
 .opening-skip-btn {
@@ -362,6 +400,21 @@ body {
   width: 100%;
   text-align: center;
   box-shadow: var(--shadow);
+}
+
+.drop-overlay.is-revealing .drop-card {
+  animation: dropCardReveal 0.75s cubic-bezier(0.22, 1, 0.36, 1) 0.18s both;
+}
+
+@keyframes dropCardReveal {
+  from {
+    opacity: 0.35;
+    transform: scale(0.97) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
 .drop-icon {
@@ -1014,7 +1067,7 @@ body {
     inset: 104px 0 0 0;
   }
   .opening-video {
-    width: min(92vw, 480px);
+    width: min(92vw, 480px, calc(55vh * 16 / 9));
     max-width: min(92vw, 480px);
     max-height: 55vh;
     border-radius: 12px;
@@ -1034,5 +1087,19 @@ body {
   }
   .photo-card img {
     max-height: 150px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opening-overlay,
+  .opening-video,
+  .opening-overlay.is-fading-out .opening-video.is-ready,
+  .opening-overlay.is-fading-out .opening-skip-btn {
+    transition: none;
+    filter: none;
+    transform: none;
+  }
+  .drop-overlay.is-revealing .drop-card {
+    animation: none;
   }
 }
