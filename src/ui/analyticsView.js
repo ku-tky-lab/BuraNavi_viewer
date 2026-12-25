@@ -272,4 +272,14 @@ export class AnalyticsController {
     dialog.querySelector("#metric-help-body").textContent = bodyText;
     dialog.classList.remove("hidden");
   }
+
+  /**
+   * 計算根拠解説モーダル（#metric-help-modal）を閉じる。
+   */
+  closeInfoModal() {
+    const dialog = document.getElementById("metric-help-modal");
+    if (dialog) {
+      dialog.classList.add("hidden");
+    }
+  }
 }

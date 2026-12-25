@@ -2,12 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  DEFAULT_WEIGHT_KG,
   analyzeTrack,
   computeCaloriesKcal,
   computeElevationGainLoss,
   computeSegmentMets,
 } from "../src/core/analytics.js";
 import { haversineDistanceM, parseViewerGpxDocument } from "../src/core/gpxParser.js";
+import {
+  DEFAULT_AUTO_PAUSE_PHOTO,
+  DEFAULT_BASEMAP,
+  DEFAULT_PAGE,
+  DEFAULT_PHOTO_DWELL_SEC,
+  DEFAULT_PHOTO_SCALE_INDEX,
+  DEFAULT_PLAYBACK_SPEED,
+  OPENING_VIDEO_PATH,
+  createFileReloadResetPlan,
+} from "../src/core/viewerState.js";
 
 test("computeElevationGainLoss: デッドバンド 5.0m で獲得・下降標高を算出する", () => {
   const res = computeElevationGainLoss([100, 102, 106, 104, 98, 110], 5.0);
@@ -216,4 +227,145 @@ test("parseViewerGpxDocument & analyzeTrack: 2日間の複数<trkseg>でワー�
   assert.equal(stats.movingSec, 240);
   // 獲得標高は 10m + 12m = 22m（セグメント間の 110→500m ジャンプを含まないこと）
   assert.equal(stats.gainM, 22);
+});
+
+test("parseViewerGpxDocument: <bn:photos>なしの通常GPXでもフォールバック互換で正常解析する", () => {
+  const makeEl = (tagName, attrs = {}, children = [], text = "") => ({
+    nodeType: 1,
+    tagName,
+    localName: tagName.includes(":") ? tagName.split(":")[1] : tagName,
+    attrs,
+    childNodes: children,
+    textContent: text,
+    getAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null;
+    },
+    getElementsByTagName(name) {
+      const matched = [];
+      const walk = (node) => {
+        for (const c of node.childNodes) {
+          if (name === "*" || c.tagName === name || c.localName === name) matched.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return matched;
+    },
+  });
+
+  const trkseg = makeEl("trkseg", {}, [
+    makeEl("trkpt", { lat: "35.8100", lon: "139.1500" }, [
+      makeEl("ele", {}, [], "120"),
+      makeEl("time", {}, [], "2026-12-25T01:00:00Z"),
+    ]),
+    makeEl("trkpt", { lat: "35.8110", lon: "139.1510" }, [
+      makeEl("ele", {}, [], "135"),
+      makeEl("time", {}, [], "2026-12-25T01:05:00Z"),
+    ]),
+  ]);
+
+  const allNodes = [];
+  const collect = (node) => {
+    allNodes.push(node);
+    for (const c of node.childNodes) collect(c);
+  };
+  const root = makeEl("gpx", {}, [
+    makeEl("trk", {}, [trkseg]),
+  ]);
+  collect(root);
+
+  const mockDoc = {
+    getElementsByTagName(name) {
+      if (name === "parsererror") return [];
+      if (name === "*") return allNodes;
+      return allNodes.filter((n) => n.tagName === name || n.localName === name);
+    },
+  };
+
+  const parsed = parseViewerGpxDocument(mockDoc, "plain_route.gpx");
+  assert.equal(parsed.elevationSource, "gpx_raw");
+  assert.equal(parsed.schemaVersion, "legacy");
+  assert.equal(parsed.photos.length, 0);
+  assert.equal(parsed.waypoints.length, 0);
+  assert.equal(parsed.points.length, 2);
+  assert.ok(parsed.points[1].distanceM > 0, `distanceM=${parsed.points[1].distanceM}`);
+});
+
+test("DEFAULT_WEIGHT_KG: 体重省略時のデフォルト基準は 70kg である", () => {
+  assert.equal(DEFAULT_WEIGHT_KG, 70);
+  // 10 Ex × 70 kg × 1.05 = 735 kcal
+  assert.equal(computeCaloriesKcal(10), 735);
+
+  // 70 m/min・勾配0%・1時間（15分×4区間、各1050m）: METs=3.0, Ex=3.0, 70kg時は 221 kcal
+  const baseMs = Date.parse("2026-12-25T00:00:00Z");
+  const points = [];
+  for (let i = 0; i <= 4; i += 1) {
+    const timeMs = baseMs + i * 900 * 1000;
+    points.push({
+      index: i,
+      segmentIndex: 0,
+      lat: 35.81 + i * 0.0094,
+      lon: 139.15,
+      ele: 100,
+      time: new Date(timeMs).toISOString(),
+      timeMs,
+      elapsedSec: i * 900,
+      distanceM: i * 1050,
+    });
+  }
+  const stats = analyzeTrack(points);
+  assert.equal(stats.totalEx, 3);
+  assert.equal(stats.caloriesKcal, 221);
+});
+
+test("viewerState: 初期値定数と createFileReloadResetPlan が仕様どおり動作する", () => {
+  assert.equal(DEFAULT_BASEMAP, "osm");
+  assert.equal(DEFAULT_PLAYBACK_SPEED, 2);
+  assert.equal(DEFAULT_PHOTO_DWELL_SEC, 3);
+  assert.equal(DEFAULT_AUTO_PAUSE_PHOTO, false);
+  assert.equal(DEFAULT_PHOTO_SCALE_INDEX, 2);
+  assert.equal(DEFAULT_PAGE, "replay");
+  assert.equal(OPENING_VIDEO_PATH, "./assets/opening.mp4");
+
+  const expectedReset = {
+    activePage: "replay",
+    currentIndex: 0,
+    isPlaying: false,
+    autoPausePhoto: false,
+    photoDwellSec: 3,
+    photoCardHidden: true,
+    resetPhotoCardPosition: true,
+    photoScaleIndex: 2,
+    closeModals: true,
+    clearFileInputs: true,
+  };
+
+  // ① カスタム設定値を維持しつつ操作状態はリセットする
+  const customPlan = createFileReloadResetPlan({
+    basemap: "gsi_photo",
+    playbackSpeed: 10,
+    weightKg: 82,
+    theme: "light",
+  });
+  assert.deepEqual(customPlan, {
+    preserved: {
+      basemap: "gsi_photo",
+      playbackSpeed: 10,
+      weightKg: 82,
+      theme: "light",
+    },
+    reset: expectedReset,
+  });
+
+  // ② 引数省略時は各デフォルト値へフォールバックする
+  const defaultPlan = createFileReloadResetPlan();
+  assert.deepEqual(defaultPlan, {
+    preserved: {
+      basemap: "osm",
+      playbackSpeed: 2,
+      weightKg: 70,
+      theme: "dark",
+    },
+    reset: expectedReset,
+  });
 });

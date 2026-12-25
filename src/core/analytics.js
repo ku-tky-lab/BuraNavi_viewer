@@ -8,7 +8,7 @@
 export const STAIR_STEP_HEIGHT_M = 0.18;
 export const FLOOR_HEIGHT_M = 3.0;
 export const ELEVATION_DEADBAND_M = 5.0;
-export const DEFAULT_WEIGHT_KG = 60.0;
+export const DEFAULT_WEIGHT_KG = 70.0;
 
 /**
  * デッドバンド方式で累積獲得標高（上り）と累積下降標高（下り）を算出する。

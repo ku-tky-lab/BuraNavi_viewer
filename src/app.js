@@ -4,11 +4,16 @@
  */
 
 import { parseViewerGpxDocument } from "./core/gpxParser.js";
+import { createFileReloadResetPlan, OPENING_VIDEO_PATH } from "./core/viewerState.js";
 import { AnalyticsController } from "./ui/analyticsView.js";
 import { ReplayController } from "./ui/replayView.js";
 
 let currentGpxData = null;
+let openingFinished = false;
 
+const elOpeningOverlay = document.getElementById("opening-overlay");
+const elOpeningVideo = document.getElementById("opening-video");
+const elOpeningSkipBtn = document.getElementById("opening-skip-btn");
 const elDropOverlay = document.getElementById("drop-overlay");
 const elErrorBanner = document.getElementById("error-banner");
 const elRouteTitle = document.getElementById("route-title");
@@ -16,51 +21,94 @@ const elModal = document.getElementById("photo-modal");
 const elModalImg = document.getElementById("modal-img");
 const elModalCaption = document.getElementById("modal-caption");
 
+function finishOpening({ showDropOverlay = true } = {}) {
+  if (openingFinished) return;
+  openingFinished = true;
+  if (elOpeningVideo) {
+    try {
+      elOpeningVideo.pause();
+      elOpeningVideo.removeAttribute("src");
+      elOpeningVideo.load();
+    } catch {
+      // 未対応環境・テスト環境のメディアリセット失敗は無視
+    }
+  }
+  elOpeningOverlay?.classList.add("hidden");
+  if (showDropOverlay && !currentGpxData) {
+    elDropOverlay?.classList.remove("hidden");
+  }
+}
+
+function startOpeningVideo() {
+  if (!elOpeningOverlay || !elOpeningVideo) {
+    finishOpening();
+    return;
+  }
+  // 404 レースコンディション防止のため、イベントリスナー登録後に src を代入する
+  elOpeningVideo.addEventListener("ended", () => finishOpening(), { once: true });
+  elOpeningVideo.addEventListener("error", () => finishOpening(), { once: true });
+  elOpeningVideo.src = OPENING_VIDEO_PATH;
+  elOpeningVideo.load();
+  const playPromise = elOpeningVideo.play();
+  if (playPromise && typeof playPromise.catch === "function") {
+    playPromise.catch(() => finishOpening());
+  }
+}
+
+elOpeningSkipBtn?.addEventListener("click", () => finishOpening());
+
 function openPhotoModal(url, caption) {
+  if (!elModal || !elModalImg || !elModalCaption) return;
   elModalImg.src = url;
   elModalCaption.textContent = caption || "";
   elModal.classList.remove("hidden");
 }
 
 function closePhotoModal() {
-  elModal.classList.add("hidden");
-  elModalImg.src = "";
+  elModal?.classList.add("hidden");
+  if (elModalImg) elModalImg.src = "";
 }
 
-document.getElementById("modal-close").addEventListener("click", closePhotoModal);
-document.getElementById("modal-backdrop").addEventListener("click", closePhotoModal);
+document.getElementById("modal-close")?.addEventListener("click", closePhotoModal);
+document.getElementById("modal-backdrop")?.addEventListener("click", closePhotoModal);
 
-// 起動時 使い方ガイドモーダル制御
+// 使い方ガイドモーダル制御
 const elHelpModal = document.getElementById("help-modal");
 function openHelpModal() {
-  elHelpModal.classList.remove("hidden");
+  elHelpModal?.classList.remove("hidden");
 }
 function closeHelpModal() {
-  elHelpModal.classList.add("hidden");
+  elHelpModal?.classList.add("hidden");
 }
-document.getElementById("btn-help").addEventListener("click", openHelpModal);
-document.getElementById("help-close").addEventListener("click", closeHelpModal);
-document.getElementById("help-backdrop").addEventListener("click", closeHelpModal);
-document.getElementById("help-start-btn").addEventListener("click", closeHelpModal);
-
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    closePhotoModal();
-    closeHelpModal();
-  }
-});
+document.getElementById("btn-help")?.addEventListener("click", openHelpModal);
+document.getElementById("help-close")?.addEventListener("click", closeHelpModal);
+document.getElementById("help-backdrop")?.addEventListener("click", closeHelpModal);
+document.getElementById("help-start-btn")?.addEventListener("click", closeHelpModal);
 
 const replayCtrl = new ReplayController(openPhotoModal);
 const analyticsCtrl = new AnalyticsController(openPhotoModal);
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if (!openingFinished) {
+      finishOpening();
+    }
+    closePhotoModal();
+    closeHelpModal();
+    analyticsCtrl.closeInfoModal();
+  }
+});
 
 // ページ切替（ルート再生 ⇄ 全行程解析）
 const navBtns = document.querySelectorAll(".nav-btn");
 function switchPage(pageName) {
   for (const btn of navBtns) {
-    btn.classList.toggle("active", btn.dataset.page === pageName);
+    const isActive = btn.dataset.page === pageName;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-pressed", String(isActive));
   }
-  document.getElementById("page-replay").classList.toggle("active", pageName === "replay");
-  document.getElementById("page-analytics").classList.toggle("active", pageName === "analytics");
+  document.getElementById("page-replay")?.classList.toggle("active", pageName === "replay");
+  document.getElementById("page-analytics")?.classList.toggle("active", pageName === "analytics");
 
   if (pageName === "replay") {
     replayCtrl.resizeMap();
@@ -74,7 +122,7 @@ for (const btn of navBtns) {
 }
 
 // テーマ切替
-document.getElementById("theme-toggle").addEventListener("click", () => {
+document.getElementById("theme-toggle")?.addEventListener("click", () => {
   const html = document.documentElement;
   const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
   html.setAttribute("data-theme", next);
@@ -93,32 +141,77 @@ function revokeOldPhotos(gpxData) {
 // GPX ファイル読込処理
 async function handleGpxFile(file) {
   if (!file) return;
-  elErrorBanner.classList.add("hidden");
+  elErrorBanner?.classList.add("hidden");
   try {
     const text = await file.text();
     const parser = new DOMParser();
     const xmlDoc = parser.parseFromString(text, "application/xml");
     const parsed = parseViewerGpxDocument(xmlDoc, file.name);
 
+    const plan = createFileReloadResetPlan({
+      basemap: document.getElementById("basemap-select")?.value,
+      playbackSpeed: Number.parseInt(document.getElementById("speed-select")?.value || "", 10) || undefined,
+      weightKg: Number.parseFloat(document.getElementById("weight-input")?.value || "") || undefined,
+      theme: document.documentElement.getAttribute("data-theme") || undefined,
+    });
+
+    // 1. 旧 Blob URL を解放して新データを保持
     revokeOldPhotos(currentGpxData);
     currentGpxData = parsed;
 
-    elRouteTitle.textContent = `${parsed.routeName}（写真 ${parsed.photos.length}枚 / メモ ${parsed.waypoints.length}件）`;
-    elDropOverlay.classList.add("hidden");
+    // 2. 開いているモーダルを閉じる
+    if (plan.reset.closeModals) {
+      closePhotoModal();
+      closeHelpModal();
+      analyticsCtrl.closeInfoModal();
+    }
 
+    // 3. 再生ビュー状態をリセット（地図タイルと再生速度は維持）
+    replayCtrl.resetForNewFile(plan.reset);
+
+    // 4. loadData の fitBounds 前にルート再生ページへ戻して地図コンテナを可視化
+    switchPage(plan.reset.activePage);
+
+    // 5. タイトル・オーバーレイ表示を更新
+    if (elRouteTitle) {
+      elRouteTitle.textContent = `${parsed.routeName}（写真 ${parsed.photos.length}枚 / メモ ${parsed.waypoints.length}件）`;
+    }
+    elDropOverlay?.classList.add("hidden");
+    if (!openingFinished) finishOpening({ showDropOverlay: false });
+
+    // 6. 各ビューへデータを読み込み
     replayCtrl.loadData(parsed);
     analyticsCtrl.loadData(parsed);
   } catch (err) {
-    elErrorBanner.textContent = err instanceof Error ? err.message : "GPXの読み込みに失敗しました。";
-    elErrorBanner.classList.remove("hidden");
+    if (elErrorBanner) {
+      elErrorBanner.textContent = err instanceof Error ? err.message : "GPXの読み込みに失敗しました。";
+      elErrorBanner.classList.remove("hidden");
+    }
+    // オープニング動画表示中に無効ファイルを渡された場合もエラーバナー付きドロップ画面を表示する
+    if (!openingFinished) {
+      finishOpening({ showDropOverlay: true });
+    } else if (!currentGpxData) {
+      elDropOverlay?.classList.remove("hidden");
+    }
+  } finally {
+    const elInput = document.getElementById("gpx-file-input");
+    const elInputHero = document.getElementById("gpx-file-input-hero");
+    if (elInput) elInput.value = "";
+    if (elInputHero) elInputHero.value = "";
   }
 }
 
-document.getElementById("gpx-file-input").addEventListener("change", (e) => {
-  handleGpxFile(e.target.files?.[0]);
+document.getElementById("gpx-file-input")?.addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  if (!openingFinished) finishOpening({ showDropOverlay: false });
+  handleGpxFile(file);
 });
-document.getElementById("gpx-file-input-hero").addEventListener("change", (e) => {
-  handleGpxFile(e.target.files?.[0]);
+document.getElementById("gpx-file-input-hero")?.addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  if (!openingFinished) finishOpening({ showDropOverlay: false });
+  handleGpxFile(file);
 });
 
 // ウィンドウ全体へのドラッグ＆ドロップ対応
@@ -128,5 +221,9 @@ window.addEventListener("dragover", (e) => {
 window.addEventListener("drop", (e) => {
   e.preventDefault();
   const file = e.dataTransfer?.files?.[0];
-  if (file) handleGpxFile(file);
+  if (!file) return;
+  if (!openingFinished) finishOpening({ showDropOverlay: false });
+  handleGpxFile(file);
 });
+
+startOpeningVideo();

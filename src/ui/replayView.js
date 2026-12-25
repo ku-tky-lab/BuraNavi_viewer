@@ -4,6 +4,13 @@
  */
 
 import { computeElevationGainLoss, STAIR_STEP_HEIGHT_M } from "../core/analytics.js";
+import {
+  DEFAULT_AUTO_PAUSE_PHOTO,
+  DEFAULT_BASEMAP,
+  DEFAULT_PHOTO_DWELL_SEC,
+  DEFAULT_PHOTO_SCALE_INDEX,
+  DEFAULT_PLAYBACK_SPEED,
+} from "../core/viewerState.js";
 import { drawElevationChart } from "./elevationChart.js";
 
 const BASEMAPS = {
@@ -26,7 +33,7 @@ const BASEMAPS = {
 };
 
 function createRasterStyle(key) {
-  const bm = BASEMAPS[key] || BASEMAPS.gsi_std;
+  const bm = BASEMAPS[key] || BASEMAPS[DEFAULT_BASEMAP];
   return {
     version: 8,
     sources: {
@@ -211,7 +218,7 @@ export class ReplayController {
     } catch {
       // localStorage 無効環境は無視
     }
-    return 2; // デフォルト 1.0x
+    return DEFAULT_PHOTO_SCALE_INDEX; // デフォルト 1.0x
   }
 
   _stepPhotoCardSize(delta) {
@@ -571,7 +578,7 @@ export class ReplayController {
 
     const tick = () => {
       if (!this.isPlaying || !this.gpxData) return;
-      const speedMul = Number.parseInt(this.elSpeed.value, 10) || 5;
+      const speedMul = Number.parseInt(this.elSpeed?.value || "", 10) || DEFAULT_PLAYBACK_SPEED;
       const baseStep = Math.max(1, Math.round(this.gpxData.points.length / 600));
       const step = Math.max(1, Math.round((baseStep * speedMul) / 2));
       const prevIdx = this.currentIndex;
@@ -593,7 +600,7 @@ export class ReplayController {
           this.pause();
           return;
         }
-        const dwellSec = Number.parseFloat(this.elPhotoDwell?.value ?? "3") || 0;
+        const dwellSec = Number.parseFloat(this.elPhotoDwell?.value ?? String(DEFAULT_PHOTO_DWELL_SEC)) || 0;
         const waitMs = dwellSec > 0 ? Math.round(dwellSec * 1000) : 120;
         this.timerId = window.setTimeout(tick, waitMs);
         return;
@@ -619,7 +626,40 @@ export class ReplayController {
       window.clearTimeout(this.timerId);
       this.timerId = null;
     }
-    this.elPlayBtn.textContent = "▶ 再生";
+    if (this.elPlayBtn) this.elPlayBtn.textContent = "▶ 再生";
+  }
+
+  /**
+   * 別 GPX ファイル読込時の再生画面リセット（SPEC-011）。
+   * 選択中の地図タイル（#basemap-select）と再生速度（#speed-select）は維持する。
+   */
+  resetForNewFile(resetConfig = {}) {
+    this.pause();
+    this.currentIndex = resetConfig.currentIndex ?? 0;
+    this.shownEventIds.clear();
+    if (this.elSeek) this.elSeek.value = String(this.currentIndex);
+    if (this.elAutoPause) {
+      this.elAutoPause.checked = resetConfig.autoPausePhoto ?? DEFAULT_AUTO_PAUSE_PHOTO;
+    }
+    if (this.elPhotoDwell) {
+      this.elPhotoDwell.value = String(resetConfig.photoDwellSec ?? DEFAULT_PHOTO_DWELL_SEC);
+    }
+
+    this.elPhotoCard?.classList.add("hidden");
+    this.elPhotoCard?.classList.remove("dragging");
+    if (this.elPhotoCard) {
+      this.elPhotoCard.style.left = "";
+      this.elPhotoCard.style.top = "";
+      this.elPhotoCard.style.right = "";
+    }
+
+    this.photoScaleIndex = resetConfig.photoScaleIndex ?? DEFAULT_PHOTO_SCALE_INDEX;
+    try {
+      window.localStorage.setItem("buranavi_photo_scale_idx", String(this.photoScaleIndex));
+    } catch {
+      // localStorage 無効環境は無視
+    }
+    this._applyPhotoCardSize();
   }
 
   resizeMap() {

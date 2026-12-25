@@ -9,7 +9,19 @@
     rel="stylesheet"
   />
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-  <link rel="stylesheet" href="./src/styles/main.css" />
+  <link rel="stylesheet" href="./src/styles/main.css?v=0.6.0-20261225-2" />
+  <script type="importmap">
+    {
+      "imports": {
+        "./src/core/analytics.js": "./src/core/analytics.js?v=0.6.0-20261225",
+        "./src/core/gpxParser.js": "./src/core/gpxParser.js?v=0.6.0-20261225",
+        "./src/core/viewerState.js": "./src/core/viewerState.js?v=0.6.0-20261225",
+        "./src/ui/analyticsView.js": "./src/ui/analyticsView.js?v=0.6.0-20261225",
+        "./src/ui/elevationChart.js": "./src/ui/elevationChart.js?v=0.6.0-20261225",
+        "./src/ui/replayView.js": "./src/ui/replayView.js?v=0.6.0-20261225"
+      }
+    }
+  </script>
 </head>
 <body>
   <!-- トップヘッダー -->
@@ -17,14 +29,15 @@
     <div class="brand">
       <span class="brand-logo">🧭</span>
       <div>
-        <div class="brand-title">BuraNavi Viewer <span class="badge">v0.6.0</span></div>
+        <div class="brand-title">BuraNavi Viewer <span class="badge">v0.6.0</span><span class="badge-date">2026-12-25</span></div>
         <div id="route-title" class="brand-sub">GPXファイルを読み込んでください</div>
       </div>
     </div>
 
     <nav class="page-nav" aria-label="ページ切替">
-      <button id="nav-replay" class="nav-btn active" data-page="replay">🗺️ ルート再生</button>
-      <button id="nav-analytics" class="nav-btn" data-page="analytics">📊 全行程解析</button>
+      <span class="nav-kicker">表示切替</span>
+      <button id="nav-replay" class="nav-btn active" data-page="replay" aria-pressed="true"><span class="nav-step-num">01</span><span class="nav-btn-label">🗺️ ルート再生</span></button>
+      <button id="nav-analytics" class="nav-btn" data-page="analytics" aria-pressed="false"><span class="nav-step-num">02</span><span class="nav-btn-label">📊 全行程解析</span></button>
     </nav>
 
     <div class="header-actions">
@@ -37,14 +50,21 @@
     </div>
   </header>
 
+  <!-- 起動時オープニング動画オーバーレイ -->
+  <div id="opening-overlay" class="opening-overlay" role="dialog" aria-modal="true" aria-label="オープニング動画">
+    <div class="opening-stage">
+      <video id="opening-video" class="opening-video" muted playsinline preload="auto"></video>
+      <button id="opening-skip-btn" type="button" class="btn opening-skip-btn">スキップ ⏭</button>
+    </div>
+  </div>
+
   <!-- 初期ドロップオーバーレイ（GPX未読込時） -->
-  <div id="drop-overlay" class="drop-overlay">
+  <div id="drop-overlay" class="drop-overlay hidden">
     <div class="drop-card">
       <div class="drop-icon">📍</div>
-      <h1>写真内包 GPX ビューアー</h1>
-      <p>
-        ブラナビで書き出した <code>_viewer.gpx</code>（または通常の <code>.gpx</code>）を<br />
-        ここにドラッグ＆ドロップするか、ファイルを選択してください。
+      <p class="drop-lead">
+        "xxxxx _viewer.gpx"（または通常の "xxxxx.gpx"）と<br />
+        名付けられたファイルを選択してください。
       </p>
       <label class="btn btn-primary btn-lg file-label">
         📂 GPXファイルを選択
@@ -66,7 +86,7 @@
             <option value="gsi_std">国土地理院 標準地図</option>
             <option value="gsi_pale">国土地理院 淡色地図</option>
             <option value="gsi_photo">国土地理院 航空写真</option>
-            <option value="osm">OpenStreetMap</option>
+            <option value="osm" selected>OpenStreetMap</option>
           </select>
         </div>
 
@@ -101,8 +121,8 @@
           <button id="btn-reset" class="btn btn-ghost" title="先頭へ戻る">⏮</button>
           <select id="speed-select" class="select-input" aria-label="再生速度">
             <option value="1">1x</option>
-            <option value="2">2x</option>
-            <option value="5" selected>5x</option>
+            <option value="2" selected>2x</option>
+            <option value="5">5x</option>
             <option value="10">10x</option>
             <option value="20">20x</option>
           </select>
@@ -146,7 +166,7 @@
         </div>
         <div class="weight-control">
           <label for="weight-input">体重 (kcal算出用):</label>
-          <input id="weight-input" type="number" min="25" max="180" step="1" value="60" />
+          <input id="weight-input" type="number" min="25" max="180" step="1" value="70" />
           <span>kg</span>
         </div>
       </div>
@@ -205,8 +225,8 @@
     </div>
   </div>
 
-  <!-- 起動時 使い方ガイドモーダル -->
-  <div id="help-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+  <!-- 使い方ガイドモーダル -->
+  <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
     <div class="modal-backdrop" id="help-backdrop"></div>
     <div class="modal-content help-modal-content">
       <button id="help-close" class="modal-close" title="閉じる">✕</button>
@@ -230,11 +250,11 @@
         </li>
       </ol>
       <div class="help-footer">
-        <button id="help-start-btn" class="btn btn-primary btn-lg">はじめる</button>
+        <button id="help-start-btn" class="btn btn-primary btn-lg">閉じる</button>
       </div>
     </div>
   </div>
 
-  <script type="module" src="./src/app.js"></script>
+  <script type="module" src="./src/app.js?v=0.6.0-20261225"></script>
 </body>
 </html>
