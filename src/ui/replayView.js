@@ -41,6 +41,27 @@ function createRasterStyle(key) {
   };
 }
 
+function pointsToMultiLineCoords(points) {
+  const groups = [];
+  let currentSeg = null;
+  let currentLine = [];
+  for (const p of points) {
+    const segIdx = p.segmentIndex ?? 0;
+    if (currentSeg !== segIdx) {
+      if (currentLine.length > 0) {
+        groups.push(currentLine.length >= 2 ? currentLine : [currentLine[0], currentLine[0]]);
+      }
+      currentSeg = segIdx;
+      currentLine = [];
+    }
+    currentLine.push([p.lon, p.lat]);
+  }
+  if (currentLine.length > 0) {
+    groups.push(currentLine.length >= 2 ? currentLine : [currentLine[0], currentLine[0]]);
+  }
+  return groups;
+}
+
 function formatDuration(sec) {
   if (!Number.isFinite(sec) || sec <= 0) return "00:00";
   const h = Math.floor(sec / 3600);
@@ -62,8 +83,10 @@ export class ReplayController {
     this.isPlaying = false;
     this.timerId = null;
     this.photoMarkers = [];
+    this.waypointMarkers = [];
     this.currentMarker = null;
-    this.shownPhotoIds = new Set();
+    this.timelineEvents = [];
+    this.shownEventIds = new Set();
 
     this.elPlayBtn = document.getElementById("btn-play");
     this.elResetBtn = document.getElementById("btn-reset");
@@ -86,6 +109,7 @@ export class ReplayController {
     this.elPhotoCardHead = this.elPhotoCard?.querySelector(".photo-card-head") || null;
     this.elPhotoCaption = document.getElementById("photo-card-caption");
     this.elPhotoImg = document.getElementById("photo-card-img");
+    this.elPhotoMemo = document.getElementById("photo-card-memo");
     this.elPhotoMeta = document.getElementById("photo-card-meta");
     this.elPhotoShrink = document.getElementById("photo-card-shrink");
     this.elPhotoGrow = document.getElementById("photo-card-grow");
@@ -124,13 +148,13 @@ export class ReplayController {
     this.elPlayBtn.addEventListener("click", () => this.togglePlay());
     this.elResetBtn.addEventListener("click", () => {
       this.pause();
-      this.shownPhotoIds.clear();
+      this.shownEventIds.clear();
       this.seekTo(0, true);
     });
     this.elSeek.addEventListener("input", () => {
       this.pause();
       const targetIdx = Number.parseInt(this.elSeek.value, 10) || 0;
-      this._syncShownPhotosBefore(targetIdx);
+      this._syncShownEventsBefore(targetIdx);
       this.seekTo(targetIdx, true);
     });
     this.elBasemap.addEventListener("change", () => {
@@ -168,7 +192,7 @@ export class ReplayController {
       const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left - 44) / Math.max(1, rect.width - 56)));
       const targetIdx = Math.round(ratio * (this.gpxData.points.length - 1));
       this.pause();
-      this._syncShownPhotosBefore(targetIdx);
+      this._syncShownEventsBefore(targetIdx);
       this.seekTo(targetIdx, true);
     });
     window.addEventListener("resize", () => {
@@ -289,7 +313,24 @@ export class ReplayController {
     this.pause();
     this.gpxData = gpxData;
     this.currentIndex = 0;
-    this.shownPhotoIds.clear();
+    this.shownEventIds.clear();
+    const photoEvents = (gpxData.photos || []).map((ph) => ({
+      eventId: `photo:${ph.id}`,
+      kind: "photo",
+      trackIndex: ph.trackIndex,
+      data: ph,
+    }));
+    const memoEvents = (gpxData.waypoints || []).map((wp) => ({
+      eventId: `memo:${wp.id}`,
+      kind: "memo",
+      trackIndex: wp.trackIndex,
+      data: wp,
+    }));
+    this.timelineEvents = [...photoEvents, ...memoEvents].sort((a, b) => {
+      if (a.trackIndex !== b.trackIndex) return a.trackIndex - b.trackIndex;
+      if (a.kind === b.kind) return 0;
+      return a.kind === "photo" ? -1 : 1;
+    });
     this.elPhotoCard.classList.add("hidden");
     this.elHud.classList.remove("hidden");
 
@@ -310,16 +351,17 @@ export class ReplayController {
   _renderRouteOnMap() {
     if (!this.map || !this.gpxData) return;
     const coords = this.gpxData.points.map((p) => [p.lon, p.lat]);
+    const multiCoords = pointsToMultiLineCoords(this.gpxData.points);
 
     if (this.map.getSource("route-full")) {
       this.map.getSource("route-full").setData({
         type: "Feature",
-        geometry: { type: "LineString", coordinates: coords },
+        geometry: { type: "MultiLineString", coordinates: multiCoords },
       });
     } else {
       this.map.addSource("route-full", {
         type: "geojson",
-        data: { type: "Feature", geometry: { type: "LineString", coordinates: coords } },
+        data: { type: "Feature", geometry: { type: "MultiLineString", coordinates: multiCoords } },
       });
       this.map.addLayer({
         id: "route-full-line",
@@ -329,16 +371,16 @@ export class ReplayController {
       });
     }
 
-    const progressCoords = coords.length >= 2 ? [coords[0], coords[0]] : coords;
+    const progressMultiCoords = coords.length >= 1 ? [[coords[0], coords[0]]] : [];
     if (this.map.getSource("route-progress")) {
       this.map.getSource("route-progress").setData({
         type: "Feature",
-        geometry: { type: "LineString", coordinates: progressCoords },
+        geometry: { type: "MultiLineString", coordinates: progressMultiCoords },
       });
     } else {
       this.map.addSource("route-progress", {
         type: "geojson",
-        data: { type: "Feature", geometry: { type: "LineString", coordinates: progressCoords } },
+        data: { type: "Feature", geometry: { type: "MultiLineString", coordinates: progressMultiCoords } },
       });
       this.map.addLayer({
         id: "route-progress-line",
@@ -352,6 +394,8 @@ export class ReplayController {
     // 既存マーカーを掃除
     for (const m of this.photoMarkers) m.remove();
     this.photoMarkers = [];
+    for (const m of this.waypointMarkers) m.remove();
+    this.waypointMarkers = [];
     if (this.currentMarker) this.currentMarker.remove();
 
     // 写真ピンを配置
@@ -370,6 +414,21 @@ export class ReplayController {
       this.photoMarkers.push(marker);
     }
 
+    // 立ち寄りメモ（<wpt>）ピンを配置
+    for (const wp of this.gpxData.waypoints || []) {
+      const el = document.createElement("div");
+      el.textContent = "📝";
+      el.title = wp.name;
+      el.style.cssText =
+        "cursor:pointer;font-size:16px;background:#0f172a;border:2px solid #38bdf8;border-radius:50%;width:28px;height:28px;display:flex;align-items:center;justify-content:center;";
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.showMemoCard(wp);
+      });
+      const marker = new maplibregl.Marker({ element: el }).setLngLat([wp.lon, wp.lat]).addTo(this.map);
+      this.waypointMarkers.push(marker);
+    }
+
     // 現在地マーカー
     const curEl = document.createElement("div");
     curEl.style.cssText =
@@ -386,12 +445,40 @@ export class ReplayController {
 
   showPhotoCard(photo) {
     this.elPhotoCaption.textContent = photo.caption;
+    this.elPhotoImg.classList.remove("hidden");
     this.elPhotoImg.src = photo.url;
+    if (this.elPhotoMemo) {
+      this.elPhotoMemo.classList.add("hidden");
+      this.elPhotoMemo.innerHTML = "";
+    }
     const eleStr = photo.ele !== null ? `標高 ${photo.ele.toFixed(1)}m` : "";
     const distStr = `${(photo.distanceM / 1000).toFixed(2)}km地点`;
     this.elPhotoMeta.textContent = [distStr, eleStr, photo.takenAt ? photo.takenAt.slice(11, 16) : ""]
       .filter(Boolean)
       .join(" / ");
+    this.elPhotoCard.classList.remove("hidden");
+  }
+
+  showMemoCard(wp) {
+    this.elPhotoCaption.textContent = `📝 ${wp.name}`;
+    this.elPhotoImg.classList.add("hidden");
+    this.elPhotoImg.removeAttribute("src");
+    if (this.elPhotoMemo) {
+      this.elPhotoMemo.innerHTML = "";
+      const bodyEl = document.createElement("div");
+      bodyEl.textContent = wp.desc || "（メモ本文なし）";
+      this.elPhotoMemo.appendChild(bodyEl);
+      if (wp.speechText) {
+        const speechEl = document.createElement("div");
+        speechEl.className = "memo-speech";
+        speechEl.textContent = `🔊 ${wp.speechText}`;
+        this.elPhotoMemo.appendChild(speechEl);
+      }
+      this.elPhotoMemo.classList.remove("hidden");
+    }
+    const eleStr = wp.ele !== null ? `標高 ${wp.ele.toFixed(1)}m` : "";
+    const distStr = `${(wp.distanceM / 1000).toFixed(2)}km地点`;
+    this.elPhotoMeta.textContent = [distStr, eleStr].filter(Boolean).join(" / ");
     this.elPhotoCard.classList.remove("hidden");
   }
 
@@ -431,13 +518,12 @@ export class ReplayController {
       }
       const progSrc = this.map.getSource("route-progress");
       if (progSrc) {
-        const sliced = pts.slice(0, idx + 1).map((p) => [p.lon, p.lat]);
-        const lineCoords = sliced.length >= 2 ? sliced : [sliced[0], sliced[0]];
+        const slicedMulti = pointsToMultiLineCoords(pts.slice(0, idx + 1));
         progSrc.setData({
           type: "Feature",
           geometry: {
-            type: "LineString",
-            coordinates: lineCoords,
+            type: "MultiLineString",
+            coordinates: slicedMulti,
           },
         });
       }
@@ -464,12 +550,12 @@ export class ReplayController {
     }
   }
 
-  _syncShownPhotosBefore(index) {
-    this.shownPhotoIds.clear();
+  _syncShownEventsBefore(index) {
+    this.shownEventIds.clear();
     if (!this.gpxData) return;
-    for (const ph of this.gpxData.photos) {
-      if (ph.trackIndex < index) {
-        this.shownPhotoIds.add(ph.id);
+    for (const ev of this.timelineEvents) {
+      if (ev.trackIndex < index) {
+        this.shownEventIds.add(ev.eventId);
       }
     }
   }
@@ -478,7 +564,7 @@ export class ReplayController {
     if (!this.gpxData || this.isPlaying) return;
     if (this.currentIndex >= this.gpxData.points.length - 1) {
       this.currentIndex = 0;
-      this.shownPhotoIds.clear();
+      this.shownEventIds.clear();
     }
     this.isPlaying = true;
     this.elPlayBtn.textContent = "⏸ 一時停止";
@@ -491,14 +577,18 @@ export class ReplayController {
       const prevIdx = this.currentIndex;
       const nextIdx = Math.min(this.gpxData.points.length - 1, prevIdx + step);
 
-      // 現在地〜次ステップまでに未表示の写真があれば、1枚ずつ確実に表示する（同一地点の複数枚もスキップしない）
-      const pendingPhoto = this.gpxData.photos.find(
-        (ph) => ph.trackIndex <= nextIdx && !this.shownPhotoIds.has(ph.id)
+      // 現在地〜次ステップまでに未表示の写真・立ち寄りメモがあれば、ルート順に1件ずつ表示する
+      const pendingEvent = this.timelineEvents.find(
+        (ev) => ev.trackIndex <= nextIdx && !this.shownEventIds.has(ev.eventId)
       );
-      if (pendingPhoto) {
-        this.shownPhotoIds.add(pendingPhoto.id);
-        this.seekTo(Math.max(prevIdx, pendingPhoto.trackIndex), true);
-        this.showPhotoCard(pendingPhoto);
+      if (pendingEvent) {
+        this.shownEventIds.add(pendingEvent.eventId);
+        this.seekTo(Math.max(prevIdx, pendingEvent.trackIndex), true);
+        if (pendingEvent.kind === "photo") {
+          this.showPhotoCard(pendingEvent.data);
+        } else {
+          this.showMemoCard(pendingEvent.data);
+        }
         if (this.elAutoPause.checked) {
           this.pause();
           return;
@@ -509,7 +599,7 @@ export class ReplayController {
         return;
       }
 
-      // 走行再開時は写真カードを自動で閉じて地図・経路アニメーションを見やすくする
+      // 走行再開時はカードを自動で閉じて地図・経路アニメーションを見やすくする
       this.elPhotoCard.classList.add("hidden");
       this.seekTo(nextIdx, true);
 

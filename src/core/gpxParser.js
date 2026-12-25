@@ -74,8 +74,22 @@ export function parseViewerGpxDocument(xmlDoc, filename = "route.gpx") {
     throw new Error("GPX ファイルの XML 形式が不正です。");
   }
 
-  const trkpts = findElementsByLocalName(xmlDoc, "trkpt");
-  if (trkpts.length === 0) {
+  const trksegEls = findElementsByLocalName(xmlDoc, "trkseg");
+  const segmentGroups = [];
+  if (trksegEls.length > 0) {
+    for (let s = 0; s < trksegEls.length; s += 1) {
+      const segPts = findElementsByLocalName(trksegEls[s], "trkpt");
+      if (segPts.length > 0) {
+        segmentGroups.push({ segmentIndex: segmentGroups.length, els: segPts });
+      }
+    }
+  } else {
+    const trkpts = findElementsByLocalName(xmlDoc, "trkpt");
+    if (trkpts.length > 0) {
+      segmentGroups.push({ segmentIndex: 0, els: trkpts });
+    }
+  }
+  if (segmentGroups.length === 0) {
     throw new Error("GPX ファイルにトラックポイント（trkpt）が含まれていません。");
   }
 
@@ -96,40 +110,47 @@ export function parseViewerGpxDocument(xmlDoc, filename = "route.gpx") {
   let cumDistM = 0;
   let firstTimeMs = null;
 
-  for (let i = 0; i < trkpts.length; i += 1) {
-    const pt = trkpts[i];
-    const lat = Number.parseFloat(pt.getAttribute("lat") || "");
-    const lon = Number.parseFloat(pt.getAttribute("lon") || "");
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+  for (const group of segmentGroups) {
+    const { segmentIndex, els } = group;
+    for (let i = 0; i < els.length; i += 1) {
+      const pt = els[i];
+      const lat = Number.parseFloat(pt.getAttribute("lat") || "");
+      const lon = Number.parseFloat(pt.getAttribute("lon") || "");
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
 
-    const eleText = getChildText(pt, "ele");
-    const ele = eleText !== "" ? Number.parseFloat(eleText) : null;
-    const timeText = getChildText(pt, "time");
-    const timeMs = timeText ? Date.parse(timeText) : Number.NaN;
-    const validTimeMs = Number.isFinite(timeMs) ? timeMs : null;
+      const eleText = getChildText(pt, "ele");
+      const ele = eleText !== "" ? Number.parseFloat(eleText) : null;
+      const timeText = getChildText(pt, "time");
+      const timeMs = timeText ? Date.parse(timeText) : Number.NaN;
+      const validTimeMs = Number.isFinite(timeMs) ? timeMs : null;
 
-    if (firstTimeMs === null && validTimeMs !== null) {
-      firstTimeMs = validTimeMs;
+      if (firstTimeMs === null && validTimeMs !== null) {
+        firstTimeMs = validTimeMs;
+      }
+
+      if (points.length > 0) {
+        const prev = points[points.length - 1];
+        // セグメント境界を跨ぐ場合は距離を加算しない（ワープ距離防止）
+        if (prev.segmentIndex === segmentIndex) {
+          cumDistM += haversineDistanceM(prev.lat, prev.lon, lat, lon);
+        }
+      }
+
+      points.push({
+        index: points.length,
+        segmentIndex,
+        lat,
+        lon,
+        ele: Number.isFinite(ele) ? ele : null,
+        time: timeText || null,
+        timeMs: validTimeMs,
+        elapsedSec:
+          firstTimeMs !== null && validTimeMs !== null
+            ? Math.max(0, (validTimeMs - firstTimeMs) / 1000)
+            : null,
+        distanceM: cumDistM,
+      });
     }
-
-    if (points.length > 0) {
-      const prev = points[points.length - 1];
-      cumDistM += haversineDistanceM(prev.lat, prev.lon, lat, lon);
-    }
-
-    points.push({
-      index: points.length,
-      lat,
-      lon,
-      ele: Number.isFinite(ele) ? ele : null,
-      time: timeText || null,
-      timeMs: validTimeMs,
-      elapsedSec:
-        firstTimeMs !== null && validTimeMs !== null
-          ? Math.max(0, (validTimeMs - firstTimeMs) / 1000)
-          : null,
-      distanceM: cumDistM,
-    });
   }
 
   if (points.length === 0) {
@@ -180,6 +201,47 @@ export function parseViewerGpxDocument(xmlDoc, filename = "route.gpx") {
   // 進行距離順に整列
   photos.sort((a, b) => a.trackIndex - b.trackIndex);
 
+  // 立ち寄りメモ（<wpt>）を抽出して最寄りトラック点へ紐付け、ルート順に整列
+  const wptEls = findElementsByLocalName(xmlDoc, "wpt");
+  const waypoints = [];
+  for (let i = 0; i < wptEls.length; i += 1) {
+    const el = wptEls[i];
+    const lat = Number.parseFloat(el.getAttribute("lat") || "");
+    const lon = Number.parseFloat(el.getAttribute("lon") || "");
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+
+    const eleText = getChildText(el, "ele");
+    const eleVal = eleText !== "" ? Number.parseFloat(eleText) : null;
+    const name = getChildText(el, "name") || `メモ ${i + 1}`;
+    const desc = getChildText(el, "desc") || "";
+    const speechEls = findElementsByLocalName(el, "speech_text");
+    const speechText = speechEls.length > 0 ? (speechEls[0].textContent || "").trim() : "";
+
+    let nearestIdx = 0;
+    let minDist = Number.POSITIVE_INFINITY;
+    for (let j = 0; j < points.length; j += 1) {
+      const d = haversineDistanceM(lat, lon, points[j].lat, points[j].lon);
+      if (d < minDist) {
+        minDist = d;
+        nearestIdx = j;
+      }
+    }
+
+    waypoints.push({
+      id: `wpt-${i + 1}`,
+      lat,
+      lon,
+      ele: Number.isFinite(eleVal) ? eleVal : points[nearestIdx].ele,
+      name,
+      desc,
+      speechText,
+      trackIndex: nearestIdx,
+      distanceM: points[nearestIdx].distanceM,
+    });
+  }
+
+  waypoints.sort((a, b) => a.trackIndex - b.trackIndex);
+
   return {
     filename,
     routeName,
@@ -187,5 +249,6 @@ export function parseViewerGpxDocument(xmlDoc, filename = "route.gpx") {
     elevationSource,
     points,
     photos,
+    waypoints,
   };
 }

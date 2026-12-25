@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BuraNavi Viewer v0.5.0 — ルート再生＆全行程解析</title>
+  <title>BuraNavi Viewer v0.6.0 — ルート再生＆全行程解析</title>
   <link
     href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
     rel="stylesheet"
@@ -17,7 +17,7 @@
     <div class="brand">
       <span class="brand-logo">🧭</span>
       <div>
-        <div class="brand-title">BuraNavi Viewer <span class="badge">v0.5.0</span></div>
+        <div class="brand-title">BuraNavi Viewer <span class="badge">v0.6.0</span></div>
         <div id="route-title" class="brand-sub">GPXファイルを読み込んでください</div>
       </div>
     </div>
@@ -89,6 +89,7 @@
             </div>
           </div>
           <img id="photo-card-img" alt="ルート写真" />
+          <div id="photo-card-memo" class="photo-card-memo hidden"></div>
           <div id="photo-card-meta" class="photo-meta"></div>
         </aside>
       </div>
@@ -107,10 +108,10 @@
           </select>
           <label class="toggle-inline">
             <input id="auto-pause-photo" type="checkbox" />
-            写真で一時停止
+            写真・メモで一時停止
           </label>
-          <label class="toggle-inline" title="写真表示時に自動で立ち止まる秒数">
-            写真停止
+          <label class="toggle-inline" title="写真・メモ表示時に自動で立ち止まる秒数">
+            表示停止
             <select id="photo-dwell-select" class="select-input">
               <option value="0">0秒</option>
               <option value="1">1秒</option>
@@ -178,6 +179,12 @@
             <tbody id="lap-table-body"></tbody>
           </table>
         </div>
+      </section>
+
+      <!-- 立ち寄りメモ・スポット一覧（ルート順） -->
+      <section class="panel-card">
+        <h3>📝 立ち寄りメモ・スポット一覧（ルート順 / <span id="waypoint-count">0</span>件）</h3>
+        <div id="waypoint-list" class="waypoint-list"></div>
       </section>
 
       <!-- 全行程写真ギャラリー -->

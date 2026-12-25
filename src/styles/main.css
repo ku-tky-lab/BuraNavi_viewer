@@ -354,6 +354,82 @@ body {
   color: var(--muted);
 }
 
+.photo-card-memo {
+  padding: 10px 12px;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--text);
+  background: var(--surface-2);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.photo-card-memo .memo-speech {
+  font-size: 0.8rem;
+  color: var(--muted);
+  border-left: 3px solid var(--accent);
+  padding-left: 8px;
+}
+
+/* 立ち寄りメモ一覧（ルート順） */
+.waypoint-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.waypoint-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.waypoint-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.waypoint-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: var(--accent);
+  color: #fff;
+}
+
+.waypoint-desc {
+  margin: 2px 0 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.waypoint-speech {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  border-left: 3px solid var(--accent);
+  padding-left: 8px;
+}
+
 /* 下部ドック（再生バー＋連動標高グラフ） */
 .bottom-dock {
   background: var(--surface);

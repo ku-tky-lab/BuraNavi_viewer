@@ -34,6 +34,8 @@ export class AnalyticsController {
     this.elKpiGrid = document.getElementById("analytics-kpi-grid");
     this.elEleCanvas = document.getElementById("analytics-ele-canvas");
     this.elLapBody = document.getElementById("lap-table-body");
+    this.elWaypointCount = document.getElementById("waypoint-count");
+    this.elWaypointList = document.getElementById("waypoint-list");
     this.elGalleryCount = document.getElementById("gallery-count");
     this.elGallery = document.getElementById("photo-gallery");
 
@@ -159,6 +161,62 @@ export class AnalyticsController {
       </tr>`
       )
       .join("");
+
+    // 立ち寄りメモ・スポット一覧（ルート順）
+    const waypoints = this.gpxData.waypoints || [];
+    if (this.elWaypointCount) {
+      this.elWaypointCount.textContent = String(waypoints.length);
+    }
+    if (this.elWaypointList) {
+      this.elWaypointList.innerHTML = "";
+      if (waypoints.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "muted-text";
+        empty.textContent = "この GPX ファイルには立ち寄りメモが含まれていません。";
+        this.elWaypointList.appendChild(empty);
+      } else {
+        waypoints.forEach((wp, idx) => {
+          const item = document.createElement("div");
+          item.className = "waypoint-item";
+
+          const head = document.createElement("div");
+          head.className = "waypoint-head";
+
+          const badge = document.createElement("span");
+          badge.className = "waypoint-badge";
+          badge.textContent = `#${idx + 1}`;
+          head.appendChild(badge);
+
+          const title = document.createElement("strong");
+          title.textContent = wp.name;
+          head.appendChild(title);
+
+          const meta = document.createElement("span");
+          meta.className = "muted-text";
+          const eleText = wp.ele !== null ? ` / ${wp.ele.toFixed(1)}m` : "";
+          meta.textContent = `${(wp.distanceM / 1000).toFixed(2)}km地点${eleText}`;
+          head.appendChild(meta);
+
+          item.appendChild(head);
+
+          if (wp.desc) {
+            const desc = document.createElement("p");
+            desc.className = "waypoint-desc";
+            desc.textContent = wp.desc;
+            item.appendChild(desc);
+          }
+
+          if (wp.speechText) {
+            const speech = document.createElement("p");
+            speech.className = "waypoint-speech";
+            speech.textContent = `🔊 ${wp.speechText}`;
+            item.appendChild(speech);
+          }
+
+          this.elWaypointList.appendChild(item);
+        });
+      }
+    }
 
     // 写真ギャラリー
     this.elGalleryCount.textContent = String(this.gpxData.photos.length);

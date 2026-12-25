@@ -86,9 +86,25 @@ export function analyzeTrack(points, weightKg = DEFAULT_WEIGHT_KG) {
   const elevationSpanM =
     maxEleM !== null && minEleM !== null ? Math.round((maxEleM - minEleM) * 10) / 10 : null;
 
-  const { gainM, lossM } = hasElevation
-    ? computeElevationGainLoss(validEles)
-    : { gainM: 0, lossM: 0 };
+  // セグメント単位で累積獲得・下降標高を算出して合算（セグメント跨ぎの標高ジャンプを除外）
+  let gainM = 0;
+  let lossM = 0;
+  if (hasElevation) {
+    const segEleBuckets = new Map();
+    for (const p of points) {
+      if (p.ele === null || !Number.isFinite(p.ele)) continue;
+      const segKey = p.segmentIndex ?? 0;
+      if (!segEleBuckets.has(segKey)) segEleBuckets.set(segKey, []);
+      segEleBuckets.get(segKey).push(p.ele);
+    }
+    for (const bucket of segEleBuckets.values()) {
+      const segGL = computeElevationGainLoss(bucket);
+      gainM += segGL.gainM;
+      lossM += segGL.lossM;
+    }
+    gainM = Math.round(gainM * 10) / 10;
+    lossM = Math.round(lossM * 10) / 10;
+  }
 
   const stairsUp = Math.round(gainM / STAIR_STEP_HEIGHT_M);
   const stairsDown = Math.round(lossM / STAIR_STEP_HEIGHT_M);
@@ -104,7 +120,7 @@ export function analyzeTrack(points, weightKg = DEFAULT_WEIGHT_KG) {
   const laps = [];
   let lapIndex = 1;
   let lapStartDist = 0;
-  let lapStartTimeMs = first.timeMs;
+  let lapTimeAccumSec = 0;
   let lapEles = first.ele !== null ? [first.ele] : [];
   let lapWeightedMets = 0;
   let lapTimeSec = 0;
@@ -112,34 +128,41 @@ export function analyzeTrack(points, weightKg = DEFAULT_WEIGHT_KG) {
   for (let i = 1; i < points.length; i += 1) {
     const prev = points[i - 1];
     const curr = points[i];
-    const segDistM = Math.max(0, curr.distanceM - prev.distanceM);
-    const segSec =
-      prev.timeMs !== null && curr.timeMs !== null
-        ? Math.max(0, (curr.timeMs - prev.timeMs) / 1000)
-        : 0;
+    const prevSeg = prev.segmentIndex ?? 0;
+    const currSeg = curr.segmentIndex ?? 0;
+    const sameSegment = prevSeg === currSeg;
 
-    if (curr.ele !== null) {
-      lapEles.push(curr.ele);
-    }
+    if (sameSegment) {
+      const segDistM = Math.max(0, curr.distanceM - prev.distanceM);
+      const segSec =
+        prev.timeMs !== null && curr.timeMs !== null
+          ? Math.max(0, (curr.timeMs - prev.timeMs) / 1000)
+          : 0;
 
-    if (segSec > 0 && segSec < 1800) {
-      const speedMPerMin = (segDistM / segSec) * 60;
-      const isMoving = speedMPerMin >= 10.0; // 約 0.6 km/h 以上を移動とみなす
-      if (isMoving) {
-        movingSec += segSec;
+      if (curr.ele !== null) {
+        lapEles.push(curr.ele);
       }
-      const dEle =
-        prev.ele !== null && curr.ele !== null ? curr.ele - prev.ele : 0;
-      const grade = segDistM >= 2.0 ? dEle / segDistM : 0;
-      const mets = isMoving ? computeSegmentMets(speedMPerMin, grade) : 1.3;
 
-      totalEx += mets * (segSec / 3600);
-      if (isMoving) {
-        weightedMetsSum += mets * segSec;
-        weightedTimeSum += segSec;
-        if (mets > maxMets) maxMets = mets;
-        lapWeightedMets += mets * segSec;
-        lapTimeSec += segSec;
+      if (segSec > 0 && segSec < 1800) {
+        lapTimeAccumSec += segSec;
+        const speedMPerMin = (segDistM / segSec) * 60;
+        const isMoving = speedMPerMin >= 10.0; // 約 0.6 km/h 以上を移動とみなす
+        if (isMoving) {
+          movingSec += segSec;
+        }
+        const dEle =
+          prev.ele !== null && curr.ele !== null ? curr.ele - prev.ele : 0;
+        const grade = segDistM >= 2.0 ? dEle / segDistM : 0;
+        const mets = isMoving ? computeSegmentMets(speedMPerMin, grade) : 1.3;
+
+        totalEx += mets * (segSec / 3600);
+        if (isMoving) {
+          weightedMetsSum += mets * segSec;
+          weightedTimeSum += segSec;
+          if (mets > maxMets) maxMets = mets;
+          lapWeightedMets += mets * segSec;
+          lapTimeSec += segSec;
+        }
       }
     }
 
@@ -147,10 +170,7 @@ export function analyzeTrack(points, weightKg = DEFAULT_WEIGHT_KG) {
     const isLast = i === points.length - 1;
     if (curr.distanceM - lapStartDist >= 1000 || (isLast && curr.distanceM - lapStartDist >= 50)) {
       const lapDistM = curr.distanceM - lapStartDist;
-      const lapDurationSec =
-        lapStartTimeMs !== null && curr.timeMs !== null
-          ? Math.max(0, (curr.timeMs - lapStartTimeMs) / 1000)
-          : 0;
+      const lapDurationSec = lapTimeAccumSec;
       const lapGainLoss =
         lapEles.length >= 2
           ? computeElevationGainLoss(lapEles, 2.0)
@@ -170,7 +190,7 @@ export function analyzeTrack(points, weightKg = DEFAULT_WEIGHT_KG) {
 
       lapIndex += 1;
       lapStartDist = curr.distanceM;
-      lapStartTimeMs = curr.timeMs;
+      lapTimeAccumSec = 0;
       lapEles = curr.ele !== null ? [curr.ele] : [];
       lapWeightedMets = 0;
       lapTimeSec = 0;

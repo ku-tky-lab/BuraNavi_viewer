@@ -1,5 +1,5 @@
 /**
- * BuraNavi Viewer v0.5.0 エントリポイント。
+ * BuraNavi Viewer v0.6.0 エントリポイント。
  * ページ切替（ルート再生 ⇄ 全行程解析）、GPX読込・Blob URLライフサイクル管理、テーマ切替を統括する。
  */
 
@@ -103,7 +103,7 @@ async function handleGpxFile(file) {
     revokeOldPhotos(currentGpxData);
     currentGpxData = parsed;
 
-    elRouteTitle.textContent = `${parsed.routeName}（写真 ${parsed.photos.length}枚）`;
+    elRouteTitle.textContent = `${parsed.routeName}（写真 ${parsed.photos.length}枚 / メモ ${parsed.waypoints.length}件）`;
     elDropOverlay.classList.add("hidden");
 
     replayCtrl.loadData(parsed);
